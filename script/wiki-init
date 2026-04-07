@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# wiki-init: Initialize a Karpathy-style LLM wiki in the current directory.
+# Works with Copilot CLI (AGENTS.md), Claude Code (hooks), and any LLM agent.
+#
+# Usage: ./wiki-init [--name "Project Name"] [--mode staging|recommended|primary]
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+TEMPLATE_DIR="$SCRIPT_DIR/../templates"
+
+# ── Defaults ───────────────────────────────────────────────────────────
+NAME="My Project"
+MODE="staging"
+WIKI_DIR="wiki"
+RAW_DIR="raw"
+
+# ── Parse args ─────────────────────────────────────────────────────────
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --name)  NAME="$2"; shift 2 ;;
+    --mode)  MODE="$2"; shift 2 ;;
+    --wiki)  WIKI_DIR="$2"; shift 2 ;;
+    --raw)   RAW_DIR="$2"; shift 2 ;;
+    -h|--help)
+      echo "Usage: wiki-init [--name NAME] [--mode staging|recommended|primary] [--wiki DIR] [--raw DIR]"
+      exit 0
+      ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
+  esac
+done
+
+# ── Validate mode ──────────────────────────────────────────────────────
+case "$MODE" in
+  staging|recommended|primary) ;;
+  *) echo "Error: mode must be staging, recommended, or primary"; exit 1 ;;
+esac
+
+PROJECT_ROOT="$PWD"
+
+echo "Initializing wiki for \"$NAME\" in $PROJECT_ROOT"
+echo "  Wiki: $WIKI_DIR/"
+echo "  Raw:  $RAW_DIR/"
+echo "  Mode: $MODE"
+echo ""
+
+# ── Create directories ─────────────────────────────────────────────────
+mkdir -p "$WIKI_DIR" "$RAW_DIR" "$RAW_DIR/assets"
+
+# ── Create INDEX.md ────────────────────────────────────────────────────
+if [ ! -f "$WIKI_DIR/INDEX.md" ]; then
+  cat > "$WIKI_DIR/INDEX.md" << 'EOF'
+# Wiki Index
+
+> Auto-maintained by your LLM agent. Do not edit manually.
+
+## Pages
+
+_No pages yet. Ingest a source to get started._
+EOF
+  echo "  ✓ Created $WIKI_DIR/INDEX.md"
+fi
+
+# ── Create log.md ──────────────────────────────────────────────────────
+if [ ! -f "$WIKI_DIR/log.md" ]; then
+  cat > "$WIKI_DIR/log.md" << EOF
+# Wiki Log
+
+## [$(date +%Y-%m-%d)] init | Wiki initialized
+- Name: $NAME
+- Mode: $MODE
+EOF
+  echo "  ✓ Created $WIKI_DIR/log.md"
+fi
+
+# ── Create .wiki-compiler.json ─────────────────────────────────────────
+if [ ! -f ".wiki-compiler.json" ]; then
+  node -e "
+    console.log(JSON.stringify({
+      name: process.argv[1],
+      output: process.argv[2],
+      mode: process.argv[3]
+    }, null, 2));
+  " "$NAME" "$WIKI_DIR/" "$MODE" > ".wiki-compiler.json"
+  echo "  ✓ Created .wiki-compiler.json"
+fi
+
+# ── Generate AGENTS.md (Copilot CLI / generic LLM agent support) ──────
+if [ ! -f "AGENTS.md" ]; then
+  if [ -f "$TEMPLATE_DIR/AGENTS.md" ]; then
+    sed \
+      -e "s|\`wiki/\`|\`$WIKI_DIR/\`|g" \
+      -e "s|\`wiki/INDEX.md\`|\`$WIKI_DIR/INDEX.md\`|g" \
+      -e "s|\`wiki/log.md\`|\`$WIKI_DIR/log.md\`|g" \
+      -e "s|\`raw/\`|\`$RAW_DIR/\`|g" \
+      "$TEMPLATE_DIR/AGENTS.md" > "AGENTS.md"
+  else
+    cat > "AGENTS.md" << AGENTS_EOF
+# Wiki Knowledge Base
+
+This project has a compiled knowledge wiki at \`$WIKI_DIR/\`.
+
+- Read \`$WIKI_DIR/INDEX.md\` for the page catalog
+- Read \`$WIKI_DIR/log.md\` for the change history
+- Raw sources are in \`$RAW_DIR/\` (immutable — never modify)
+
+When ingesting: read source → create/update wiki pages → update INDEX.md → append to log.md.
+When querying: search INDEX.md → read relevant pages → synthesize answer.
+AGENTS_EOF
+  fi
+  echo "  ✓ Created AGENTS.md (Copilot CLI will read this automatically)"
+fi
+
+# ── Install Copilot CLI hooks ──────────────────────────────────────────
+if [ ! -d ".github/hooks" ]; then
+  HOOKS_SRC="$SCRIPT_DIR/../.github/hooks"
+  if [ -d "$HOOKS_SRC" ]; then
+    mkdir -p ".github/hooks/scripts"
+    cp "$HOOKS_SRC/wiki-compiler.json" ".github/hooks/"
+    cp "$HOOKS_SRC/scripts/"*.sh ".github/hooks/scripts/"
+    chmod +x ".github/hooks/scripts/"*.sh
+    echo "  ✓ Installed Copilot CLI hooks in .github/hooks/"
+  fi
+fi
+
+# ── Add to .gitignore if git repo ─────────────────────────────────────
+if [ -d ".git" ] && [ -f ".gitignore" ]; then
+  if ! grep -q "$RAW_DIR/assets/" .gitignore 2>/dev/null; then
+    echo "" >> .gitignore
+    echo "# Wiki raw assets (images, large files)" >> .gitignore
+    echo "$RAW_DIR/assets/" >> .gitignore
+    echo "  ✓ Added $RAW_DIR/assets/ to .gitignore"
+  fi
+fi
+
+echo ""
+echo "Done! Next steps:"
+echo "  1. Drop source files (articles, papers, notes) into $RAW_DIR/"
+echo "  2. Open Copilot CLI and say: \"Ingest the new source in $RAW_DIR/\""
+echo "  3. Browse the wiki in $WIKI_DIR/ (works great in Obsidian)"

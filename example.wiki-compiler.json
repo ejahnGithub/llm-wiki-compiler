@@ -1,0 +1,5 @@
+{
+  "name": "My Project",
+  "output": "wiki/",
+  "mode": "staging"
+}
